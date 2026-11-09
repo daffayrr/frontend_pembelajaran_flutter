@@ -276,21 +276,29 @@ class _AkunScreenState extends State<AkunScreen> {
                     alignment: Alignment.center,
                     children: [
                       // Avatar utama
-                      CircleAvatar(
-                        radius: 50,
-                        backgroundColor: warnaTosca,
-                        backgroundImage: (_fotoProfilUrl != null &&
-                                _fotoProfilUrl!.isNotEmpty)
-                            ? NetworkImage(_fotoProfilUrl!)
-                            : null,
-                        child: (_fotoProfilUrl == null ||
-                                _fotoProfilUrl!.isEmpty)
-                            ? const Icon(
-                                Icons.person,
-                                color: Colors.white,
-                                size: 55,
-                              )
-                            : null,
+                      ClipOval(
+                        child: Container(
+                          width: 100,
+                          height: 100,
+                          color: warnaTosca,
+                          child: (_fotoProfilUrl != null && _fotoProfilUrl!.isNotEmpty)
+                              ? Image.network(
+                                  _fotoProfilUrl!,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) {
+                                    return const Icon(
+                                      Icons.person,
+                                      color: Colors.white,
+                                      size: 55,
+                                    );
+                                  },
+                                )
+                              : const Icon(
+                                  Icons.person,
+                                  color: Colors.white,
+                                  size: 55,
+                                ),
+                        ),
                       ),
                       // Loading overlay saat upload
                       if (_isUploading)

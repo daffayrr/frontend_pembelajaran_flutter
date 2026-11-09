@@ -1,7 +1,12 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:frontend_pembelajaran_flutter/screens/main_screen.dart';
 import 'package:frontend_pembelajaran_flutter/constants/colors.dart';
+import 'package:frontend_pembelajaran_flutter/constants/api.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -14,6 +19,7 @@ class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
+  String _statusText = 'Memuat dunia dongeng...';
 
   @override
   void initState() {
@@ -25,21 +31,119 @@ class _SplashScreenState extends State<SplashScreen>
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeIn),
     );
-
     _animationController.forward();
     _initializeApp();
   }
 
-  Future<void> _initializeApp() async {
-    // Simulasi loading atau pre-fetch data esensial
-    await Future.delayed(const Duration(milliseconds: 2000));
-    // Fetch data awal atau cek auth state bisa dilakukan di sini...
-    // await _fetchData();
+  void _setStatus(String text) {
+    if (mounted) setState(() => _statusText = text);
+  }
 
+  /// Fetch rating semua materi secara paralel, inject ke field 'rating_rata_rata'
+  Future<List> _fetchAllRatings(List materiList) async {
+    final futures = materiList.map((materi) async {
+      try {
+        final res = await http.get(
+          Uri.parse('https://$ipServer/api/materi/rating/${materi['id']}'),
+          headers: {'Authorization': staticAuthToken},
+        );
+        if (res.statusCode == 200) {
+          final data = json.decode(res.body);
+          return {
+            ...Map<String, dynamic>.from(materi),
+            'rating_rata_rata': data['rating_rata_rata'],
+            'total_reviewer': data['total_reviewer'],
+          };
+        }
+      } catch (_) {}
+      return materi;
+    });
+    return await Future.wait(futures);
+  }
+
+  Future<void> _initializeApp() async {
+    // Pastikan animasi fade-in selesai dulu
+    await Future.delayed(const Duration(milliseconds: 1500));
+
+    List materiList = [];
+    String? namaUser;
+    String? fotoProfilUrl;
+    bool isLoggedIn = false;
+
+    // === FASE 1: Cek Auth & Ambil Data Sesi ===
+    _setStatus('Memeriksa sesi pengguna...');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('token');
+      namaUser = prefs.getString('user_name');
+      fotoProfilUrl = prefs.getString('user_foto');
+      isLoggedIn = token != null;
+    } catch (_) {}
+
+    // === FASE 2: Fetch Materi ===
+    _setStatus('Mengunduh konten dongeng...');
+    try {
+      final response = await http.get(Uri.parse(endpointMateri));
+      if (response.statusCode == 200) {
+        final Map<String, dynamic> responseData = json.decode(response.body);
+        final List rawList = responseData['data'] ?? [];
+
+        // Simpan cache
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('cache_materi_dashboard', response.body);
+        await prefs.setString('cache_materi_jelajah', response.body);
+
+        // === FASE 3: Fetch Rating semua materi secara paralel ===
+        _setStatus('Memuat penilaian materi...');
+        materiList = await _fetchAllRatings(rawList);
+      }
+    } catch (_) {}
+
+    // === FASE 4: Pre-cache Thumbnail & Foto Profil ===
+    _setStatus('Mempersiapkan gambar...');
+    try {
+      final futures = <Future>[];
+
+      for (final materi in materiList) {
+        final url = materi['url_sampul'];
+        if (url != null && url.toString().isNotEmpty && mounted) {
+          futures.add(
+            precacheImage(
+              CachedNetworkImageProvider(url.toString()),
+              context,
+            ).catchError((_) {}),
+          );
+        }
+      }
+
+      if (fotoProfilUrl != null && fotoProfilUrl.isNotEmpty && mounted) {
+        futures.add(
+          precacheImage(
+            CachedNetworkImageProvider(fotoProfilUrl),
+            context,
+          ).catchError((_) {}),
+        );
+      }
+
+      await Future.wait(futures);
+    } catch (_) {}
+
+    // === Navigasi dengan fade transition ===
     if (mounted) {
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => const MainScreen()),
+        PageRouteBuilder(
+          pageBuilder: (context, animation, secondaryAnimation) => MainScreen(
+            preloadedMateri: materiList,
+            namaUser: namaUser,
+            fotoProfilUrl: fotoProfilUrl,
+            isLoggedIn: isLoggedIn,
+          ),
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            return FadeTransition(opacity: animation, child: child);
+          },
+          transitionDuration: const Duration(milliseconds: 500),
+        ),
       );
     }
   }
@@ -66,7 +170,10 @@ class _SplashScreenState extends State<SplashScreen>
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: RadialGradient(
-                  colors: [warnaTosca.withOpacity(0.15), Colors.transparent],
+                  colors: [
+                    warnaTosca.withValues(alpha: 0.15),
+                    Colors.transparent,
+                  ],
                   stops: const [0.2, 1.0],
                 ),
               ),
@@ -82,7 +189,10 @@ class _SplashScreenState extends State<SplashScreen>
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 gradient: RadialGradient(
-                  colors: [warnaTosca.withOpacity(0.15), Colors.transparent],
+                  colors: [
+                    warnaTosca.withValues(alpha: 0.15),
+                    Colors.transparent,
+                  ],
                   stops: const [0.2, 1.0],
                 ),
               ),
@@ -97,8 +207,8 @@ class _SplashScreenState extends State<SplashScreen>
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const SizedBox(), // Spacer atas
-                    // Center (Logo & Title dengan Fade In)
+                    const SizedBox(),
+                    // Logo & Title dengan Fade In
                     FadeTransition(
                       opacity: _fadeAnimation,
                       child: Column(
@@ -131,7 +241,7 @@ class _SplashScreenState extends State<SplashScreen>
                       ),
                     ),
 
-                    // Bawah (Loading Indicator & Sponsor)
+                    // Bawah: Loading Indicator + Status Dinamis + Sponsor
                     Column(
                       children: [
                         const SizedBox(
@@ -143,12 +253,16 @@ class _SplashScreenState extends State<SplashScreen>
                           ),
                         ),
                         const SizedBox(height: 16),
-                        Text(
-                          'Memuat dunia dongeng...',
-                          style: GoogleFonts.cinzel(
-                            color: Colors.grey[600],
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          child: Text(
+                            _statusText,
+                            key: ValueKey(_statusText),
+                            style: GoogleFonts.cinzel(
+                              color: Colors.grey[600],
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 40),

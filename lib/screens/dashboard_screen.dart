@@ -26,7 +26,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String namaUser = 'Tamu';
   int totalPoin = 0; // State untuk skor
   String filterAktif = 'Semua';
-  final List<String> listFilter = ['Semua', 'E-Book', 'Video', 'Fabel'];
+  final List<String> listFilter = ['Semua', 'E-Book', 'Video', 'Cerita Pilihan'];
 
   @override
   void initState() {
@@ -123,13 +123,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   List get materiTampil {
     if (filterAktif == 'Semua') return semuaMateri;
-    if (filterAktif == 'E-Book')
+    if (filterAktif == 'E-Book' || filterAktif == 'Ebook')
       return semuaMateri.where((m) => m['tipe'] == 'pdf').toList();
     if (filterAktif == 'Video')
       return semuaMateri
           .where((m) => m['tipe'] == 'video' || m['tipe'] == 'mp4')
           .toList();
-    if (filterAktif == 'Fabel')
+    if (filterAktif == 'Cerita Pilihan' || filterAktif == 'Cerita' || filterAktif == 'Fabel')
       return semuaMateri.where((m) => m['tipe'] == 'cerita').toList();
     return semuaMateri;
   }

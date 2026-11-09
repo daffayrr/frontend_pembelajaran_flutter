@@ -13,6 +13,7 @@ import 'package:frontend_pembelajaran_flutter/screens/video_player_screen.dart';
 import 'package:frontend_pembelajaran_flutter/screens/login_screen.dart';
 import 'package:frontend_pembelajaran_flutter/constants/colors.dart';
 import 'package:frontend_pembelajaran_flutter/constants/api.dart';
+import 'package:dio/dio.dart';
 
 class DownloadTracker {
   static final Map<int, ValueNotifier<double>> activeDownloads = {};
@@ -37,6 +38,7 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
   double _ratingRataRata = 0.0;
   int _totalReviewer = 0;
   bool _isSubmittingRating = false;
+  double _userRating = 0.0; // menyimpan nilai rating yang dipilih user
 
   // --- STATE KOMENTAR ---
   List listKomentar = [];
@@ -74,7 +76,9 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
   Future<void> _fetchRating() async {
     try {
       final response = await http.get(
-        Uri.parse('https://api-service.toscaflow.id/api/materi/rating/'),
+        Uri.parse(
+          'https://api-service.toscaflow.id/api/materi/rating/${widget.materi['id']}',
+        ),
         headers: {'Authorization': staticAuthToken},
       );
       if (response.statusCode == 200) {
@@ -100,7 +104,11 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
       );
       return;
     }
-    setState(() => _isSubmittingRating = true);
+    // Simpan nilai rating yang dipilih user agar bintang langsung berwarna
+    setState(() {
+      _userRating = rating;
+      _isSubmittingRating = true;
+    });
     try {
       final response = await http.post(
         Uri.parse('https://api-service.toscaflow.id/api/materi/rating'),
@@ -114,7 +122,7 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
           'rating': rating.toInt(),
         }),
       );
-      
+
       if (response.statusCode == 200 || response.statusCode == 201) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -126,12 +134,19 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
           _fetchRating();
         }
       } else {
+        String errorMsg =
+            'Gagal mengirim rating (Kode: ${response.statusCode})';
+        try {
+          final data = json.decode(response.body);
+          if (data['message'] != null) {
+            errorMsg = data['message'];
+          }
+        } catch (e) {
+          // Ignore json parse error
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Gagal mengirim rating (Kode: )'),
-              backgroundColor: Colors.red,
-            ),
+            SnackBar(content: Text(errorMsg), backgroundColor: Colors.red),
           );
         }
       }
@@ -362,8 +377,9 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
   }
 
   Future<void> _checkFileExists() async {
+    int materiId = int.parse(widget.materi['id'].toString());
     Directory direktori = await getApplicationDocumentsDirectory();
-    String path = '${direktori.path}/${widget.materi['nama_file']}';
+    String path = '${direktori.path}/materi_$materiId.pdf';
     if (await File(path).exists()) {
       setState(() {
         isDownloaded = true;
@@ -374,15 +390,42 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
 
   Future<void> _unduhFile() async {
     int materiId = int.parse(widget.materi['id'].toString());
-    downloadNotifier = ValueNotifier(0.0);
-    DownloadTracker.activeDownloads[materiId] = downloadNotifier!;
 
-    setState(() => isDownloading = true);
+    // Cek apakah file sudah didownload sebelumnya
+    final Directory direktori = await getApplicationDocumentsDirectory();
+    final String namaFile = 'materi_$materiId.pdf';
+    final String savePath = '${direktori.path}/$namaFile';
+
+    if (await File(savePath).exists()) {
+      // File sudah ada, langsung buka
+      if (mounted) {
+        setState(() {
+          isDownloaded = true;
+          filePath = savePath;
+        });
+        _bukaFile();
+      }
+      return;
+    }
+
+    // Mulai proses download
+    final notifier = ValueNotifier<double>(-1);
+    DownloadTracker.activeDownloads[materiId] = notifier;
+    if (mounted) {
+      setState(() {
+        isDownloading = true;
+        downloadNotifier = notifier;
+      });
+    }
 
     try {
+      // Step 1: Dapatkan download_url dari API
       final String apiDownload =
-          '$endpointMateri/../download-url?file=${widget.materi['nama_file']}';
-      final responseUrl = await http.get(Uri.parse(apiDownload));
+          'https://api-service.toscaflow.id/api/materi/download/$materiId';
+      final responseUrl = await http.get(
+        Uri.parse(apiDownload),
+        headers: {'Authorization': staticAuthToken},
+      );
 
       if (responseUrl.statusCode != 200) {
         throw Exception(
@@ -391,91 +434,50 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
       }
 
       final dataUrl = json.decode(responseUrl.body);
-      final String presignedUrl = dataUrl['download_url'] ?? '';
+      final String downloadUrl = dataUrl['data']['download_url'] ?? '';
 
-      if (presignedUrl.isEmpty) {
-        throw Exception('URL S3 kosong atau tidak valid dari server');
+      if (downloadUrl.isEmpty) {
+        throw Exception('URL download kosong atau tidak valid dari server');
       }
 
-      var request = http.Request('GET', Uri.parse(presignedUrl));
-      var response = await http.Client().send(request);
-
-      if (response.statusCode != 200) {
-        throw Exception('Gagal menarik file dari server S3');
-      }
-
-      var totalBytes = response.contentLength ?? -1;
-      var receivedBytes = 0;
-
-      if (totalBytes <= 0 &&
-          DownloadTracker.activeDownloads.containsKey(materiId)) {
-        DownloadTracker.activeDownloads[materiId]!.value = -1.0;
-      }
-
-      Directory direktori = await getApplicationDocumentsDirectory();
-      File tmpFile = File(
-        '${direktori.path}/${widget.materi['nama_file']}.tmp',
+      // Step 2: Download file menggunakan Dio dengan progress tracking
+      final dio = Dio();
+      await dio.download(
+        downloadUrl,
+        savePath,
+        onReceiveProgress: (received, total) {
+          if (total > 0) {
+            notifier.value = received / total;
+          }
+        },
       );
-      var sink = tmpFile.openWrite();
 
-      response.stream.listen(
-        (List<int> chunk) {
-          receivedBytes += chunk.length;
-          sink.add(chunk);
-          if (totalBytes > 0 &&
-              DownloadTracker.activeDownloads.containsKey(materiId)) {
-            DownloadTracker.activeDownloads[materiId]!.value =
-                (receivedBytes.toDouble() / totalBytes.toDouble());
-          }
-        },
-        onDone: () async {
-          await sink.close();
-          File finalFile = File(
-            '${direktori.path}/${widget.materi['nama_file']}',
-          );
-          await tmpFile.rename(finalFile.path);
-
-          DownloadTracker.activeDownloads.remove(materiId);
-
-          if (mounted) {
-            setState(() {
-              isDownloaded = true;
-              isDownloading = false;
-              filePath = finalFile.path;
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Berhasil diunduh!'),
-                backgroundColor: Colors.green,
-              ),
-            );
-          }
-        },
-        onError: (e) async {
-          await sink.close();
-          if (await tmpFile.exists()) await tmpFile.delete();
-          DownloadTracker.activeDownloads.remove(materiId);
-          if (mounted) {
-            setState(() => isDownloading = false);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Koneksi terputus: $e'),
-                backgroundColor: Colors.red,
-              ),
-            );
-          }
-        },
-        cancelOnError: true,
-      );
+      // Step 3: Download selesai, update state dan buka file
+      if (mounted) {
+        setState(() {
+          isDownloaded = true;
+          filePath = savePath;
+          isDownloading = false;
+        });
+        DownloadTracker.activeDownloads.remove(materiId);
+        _bukaFile();
+      }
     } catch (e) {
+      // Hapus file yang mungkin gagal terdownload sebagian
+      final brokenFile = File(savePath);
+      if (await brokenFile.exists()) {
+        await brokenFile.delete();
+      }
       DownloadTracker.activeDownloads.remove(materiId);
       if (mounted) {
-        setState(() => isDownloading = false);
         String errorMsg = e.toString().replaceAll('Exception: ', '');
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(errorMsg), backgroundColor: Colors.red),
         );
       }
+    } finally {
+      DownloadTracker.activeDownloads.remove(materiId);
+      if (mounted) setState(() => isDownloading = false);
     }
   }
 
@@ -716,6 +718,77 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // 3. Sinopsis
+                    const Text(
+                      'Sinopsis',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      widget.materi['sinopsis'] ?? 'Sinopsis belum tersedia.',
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: Colors.grey[700],
+                        height: 1.6,
+                      ),
+                      textAlign: TextAlign.justify,
+                    ),
+                    const SizedBox(height: 30),
+                    Container(
+                      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+                      decoration: BoxDecoration(
+                        color: warnaTosca.withOpacity(0.05),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: warnaTosca.withOpacity(0.2)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          const Text(
+                            'Beri nilai materi ini:',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              color: Colors.black87,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          _isSubmittingRating
+                              ? const CircularProgressIndicator(
+                                  color: warnaTosca,
+                                )
+                              : KeyedSubtree(
+                                  key: ValueKey(_userRating),
+                                  child: RatingBar.builder(
+                                    initialRating: _userRating,
+                                    minRating: 1,
+                                    direction: Axis.horizontal,
+                                    allowHalfRating: false,
+                                    itemCount: 5,
+                                    itemSize: 36,
+                                    unratedColor: Colors.grey[300],
+                                    itemPadding: const EdgeInsets.symmetric(
+                                      horizontal: 4.0,
+                                    ),
+                                    itemBuilder: (context, _) => const Icon(
+                                      Icons.star_rounded,
+                                      color: Colors.amber,
+                                    ),
+                                    onRatingUpdate: (rating) {
+                                      _submitRating(rating);
+                                    },
+                                  ),
+                                ),
+                        ],
+                      ),
+                    ),
+                    
+                    const SizedBox(height: 24),
+
                     // Action Button
                     if (!isCerita)
                       SizedBox(
@@ -767,74 +840,12 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
                           style: ElevatedButton.styleFrom(
                             backgroundColor: warnaTosca,
                             elevation: 0,
-                            shape: const StadiumBorder(),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
                           ),
                         ),
                       ),
-                    if (!isCerita) const SizedBox(height: 30),
-
-                    // 3. Sinopsis
-                    const Text(
-                      'Sinopsis',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      widget.materi['sinopsis'] ?? 'Sinopsis belum tersedia.',
-                      style: TextStyle(
-                        fontSize: 15,
-                        color: Colors.grey[700],
-                        height: 1.6,
-                      ),
-                      textAlign: TextAlign.justify,
-                    ),
-                    const SizedBox(height: 30),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: warnaTosca.withOpacity(0.05),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: warnaTosca.withOpacity(0.2)),
-                      ),
-                      child: Column(
-                        children: [
-                          const Text(
-                            'Beri nilai cerita ini:',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                              color: Colors.black87,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          _isSubmittingRating
-                              ? const CircularProgressIndicator(
-                                  color: warnaTosca,
-                                )
-                              : RatingBar.builder(
-                                  initialRating: 0,
-                                  minRating: 1,
-                                  direction: Axis.horizontal,
-                                  allowHalfRating: true,
-                                  itemCount: 5,
-                                  itemPadding: const EdgeInsets.symmetric(
-                                    horizontal: 4.0,
-                                  ),
-                                  itemBuilder: (context, _) => const Icon(
-                                    Icons.star_rounded,
-                                    color: Colors.amber,
-                                  ),
-                                  onRatingUpdate: (rating) {
-                                    _submitRating(rating);
-                                  },
-                                ),
-                        ],
-                      ),
-                    ),
                     const SizedBox(height: 20),
                     Divider(color: Colors.grey.shade200, thickness: 1),
                     const SizedBox(height: 20),
@@ -883,34 +894,54 @@ class _DetailMateriScreenState extends State<DetailMateriScreen> {
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    CircleAvatar(
-                                      radius: 18,
-                                      backgroundColor: warnaTosca.withOpacity(
-                                        0.15,
-                                      ),
-                                      backgroundImage:
-                                          (item['foto_profil'] != null &&
-                                              item['foto_profil']
-                                                  .toString()
-                                                  .isNotEmpty)
-                                          ? NetworkImage(item['foto_profil'])
-                                          : null,
-                                      child:
-                                          (item['foto_profil'] == null ||
-                                              item['foto_profil']
-                                                  .toString()
-                                                  .isEmpty)
-                                          ? Text(
-                                              item['nama_user']
-                                                      ?.substring(0, 1)
-                                                      .toUpperCase() ??
-                                                  'U',
-                                              style: const TextStyle(
-                                                color: warnaTosca,
-                                                fontWeight: FontWeight.bold,
+                                    ClipOval(
+                                      child: Container(
+                                        width: 36,
+                                        height: 36,
+                                        color: warnaTosca.withOpacity(0.15),
+                                        child:
+                                            (item['foto_profil'] != null &&
+                                                item['foto_profil']
+                                                    .toString()
+                                                    .isNotEmpty)
+                                            ? Image.network(
+                                                item['foto_profil'],
+                                                fit: BoxFit.cover,
+                                                errorBuilder:
+                                                    (
+                                                      context,
+                                                      error,
+                                                      stackTrace,
+                                                    ) => Center(
+                                                      child: Text(
+                                                        item['nama_user']
+                                                                ?.substring(
+                                                                  0,
+                                                                  1,
+                                                                )
+                                                                .toUpperCase() ??
+                                                            'U',
+                                                        style: const TextStyle(
+                                                          color: warnaTosca,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                        ),
+                                                      ),
+                                                    ),
+                                              )
+                                            : Center(
+                                                child: Text(
+                                                  item['nama_user']
+                                                          ?.substring(0, 1)
+                                                          .toUpperCase() ??
+                                                      'U',
+                                                  style: const TextStyle(
+                                                    color: warnaTosca,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
                                               ),
-                                            )
-                                          : null,
+                                      ),
                                     ),
                                     const SizedBox(width: 12),
                                     Expanded(

@@ -9,7 +9,13 @@ import 'package:frontend_pembelajaran_flutter/constants/api.dart';
 
 class DaftarCeritaScreen extends StatefulWidget {
   final String initialFilter;
-  const DaftarCeritaScreen({super.key, this.initialFilter = 'Semua'});
+  final List preloadedMateri;
+
+  const DaftarCeritaScreen({
+    super.key,
+    this.initialFilter = 'Semua',
+    this.preloadedMateri = const [],
+  });
 
   @override
   State<DaftarCeritaScreen> createState() => _DaftarCeritaScreenState();
@@ -34,8 +40,16 @@ class _DaftarCeritaScreenState extends State<DaftarCeritaScreen> {
         _terapkanFilter();
       });
     });
-    _muatDataLokal();
-    _fetchMateriServer();
+
+    // Jika data sudah dipreload dari splash, gunakan langsung
+    if (widget.preloadedMateri.isNotEmpty) {
+      semuaMateri = widget.preloadedMateri;
+      isLoading = false;
+      _terapkanFilter();
+    } else {
+      _muatDataLokal();
+      _fetchMateriServer();
+    }
   }
 
   Future<void> _muatDataLokal() async {
@@ -62,12 +76,16 @@ class _DaftarCeritaScreenState extends State<DaftarCeritaScreen> {
       final response = await http.get(Uri.parse(endpointMateri));
       if (response.statusCode == 200) {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('cache_materi_jelajah', response.body);
-
         final Map<String, dynamic> responseData = json.decode(response.body);
+        final List rawList = responseData['data'] ?? [];
+
+        // Fetch rating paralel untuk semua materi
+        final List materiDenganRating = await _fetchAllRatings(rawList);
+
+        await prefs.setString('cache_materi_jelajah', response.body);
         if (mounted) {
           setState(() {
-            semuaMateri = responseData['data'] ?? [];
+            semuaMateri = materiDenganRating;
             _terapkanFilter();
             isLoading = false;
           });
@@ -80,17 +98,40 @@ class _DaftarCeritaScreenState extends State<DaftarCeritaScreen> {
     }
   }
 
+  /// Fetch rating semua materi secara paralel, lalu inject ke field 'rating_rata_rata'
+  Future<List> _fetchAllRatings(List materiList) async {
+    final futures = materiList.map((materi) async {
+      try {
+        final res = await http.get(
+          Uri.parse('https://$ipServer/api/materi/rating/${materi['id']}'),
+          headers: {'Authorization': staticAuthToken},
+        );
+        if (res.statusCode == 200) {
+          final data = json.decode(res.body);
+          return {
+            ...Map<String, dynamic>.from(materi),
+            'rating_rata_rata': data['rating_rata_rata'],
+            'total_reviewer': data['total_reviewer'],
+          };
+        }
+      } catch (_) {}
+      return materi;
+    });
+    return await Future.wait(futures);
+  }
+
+
   void _terapkanFilter() {
     setState(() {
       List tempList = List.from(semuaMateri);
 
-      if (filterAktif == 'Ebook')
+      if (filterAktif == 'Ebook' || filterAktif == 'E-Book')
         tempList = tempList.where((m) => m['tipe'] == 'pdf').toList();
       else if (filterAktif == 'Video')
         tempList = tempList
             .where((m) => m['tipe'] == 'video' || m['tipe'] == 'mp4')
             .toList();
-      else if (filterAktif == 'Cerita Pilihan')
+      else if (filterAktif == 'Cerita Pilihan' || filterAktif == 'Cerita' || filterAktif == 'Fabel')
         tempList = tempList.where((m) => m['tipe'] == 'cerita').toList();
 
       if (searchQuery.isNotEmpty) {
@@ -346,44 +387,28 @@ class _DaftarCeritaScreenState extends State<DaftarCeritaScreen> {
                   ),
                   const SizedBox(height: 6),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.star_rounded,
-                            color: Colors.amber,
-                            size: 12,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            materi['rating_rata_rata'] != null
-                                ? materi['rating_rata_rata'].toString()
-                                : '0.0',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
+                      const Icon(
+                        Icons.star_rounded,
+                        color: Colors.amber,
+                        size: 12,
                       ),
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.access_time_rounded,
-                            color: Colors.white70,
-                            size: 12,
-                          ),
-                          const SizedBox(width: 3),
-                          const Text(
-                            '5 mnt',
-                            style: TextStyle(
-                              color: Colors.white70,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
+                      const SizedBox(width: 3),
+                      Text(
+                        () {
+                          final raw = materi['rating_rata_rata'] ??
+                              materi['rata_rata_rating'] ??
+                              materi['rating'] ??
+                              materi['avg_rating'];
+                          if (raw == null) return '-';
+                          final val = double.tryParse(raw.toString()) ?? 0.0;
+                          return val > 0 ? val.toStringAsFixed(1) : '-';
+                        }(),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ],
                   ),

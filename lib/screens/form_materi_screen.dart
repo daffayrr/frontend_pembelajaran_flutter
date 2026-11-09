@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import 'package:frontend_pembelajaran_flutter/constants/colors.dart';
 import 'package:frontend_pembelajaran_flutter/constants/api.dart';
 
@@ -90,6 +93,24 @@ class _FormMateriScreenState extends State<FormMateriScreen> {
        mimeType = 'video/mp4';
     }
 
+    XFile finalFile = file;
+    if (type == 'cover' && !kIsWeb) {
+      final tempDir = await getTemporaryDirectory();
+      final targetPath = p.join(tempDir.path, '${DateTime.now().millisecondsSinceEpoch}_compressed.jpg');
+      var compressed = await FlutterImageCompress.compressAndGetFile(
+        file.path,
+        targetPath,
+        quality: 75,
+        minWidth: 800,
+        minHeight: 800,
+      );
+      if (compressed != null) {
+        finalFile = compressed;
+        extension = 'jpg';
+        mimeType = 'image/jpeg';
+      }
+    }
+
     var genUrlResponse = await http.post(
       Uri.parse('https://api-service.toscaflow.id/api/materi/generate-url'),
       headers: {
@@ -111,7 +132,7 @@ class _FormMateriScreenState extends State<FormMateriScreen> {
     String uploadUrl = genUrlData['data']['upload_url'];
     String fileKey = genUrlData['data']['file_key'];
 
-    List<int> bytes = await file.readAsBytes();
+    List<int> bytes = await finalFile.readAsBytes();
     var s3Response = await http.put(
       Uri.parse(uploadUrl),
       headers: {

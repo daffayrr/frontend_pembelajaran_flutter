@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:http_parser/http_parser.dart';
+
 import 'package:frontend_pembelajaran_flutter/screens/login_screen.dart';
 import 'package:frontend_pembelajaran_flutter/constants/colors.dart';
 import 'package:frontend_pembelajaran_flutter/constants/api.dart';
@@ -45,7 +45,9 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
   }
 
   Future<void> _pilihSampul() async {
-    final XFile? pickedFile = await _picker.pickImage(source: ImageSource.gallery);
+    final XFile? pickedFile = await _picker.pickImage(
+      source: ImageSource.gallery,
+    );
     if (pickedFile != null) {
       final bytes = await pickedFile.readAsBytes();
       setState(() {
@@ -58,7 +60,10 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
   Future<void> _unggahCerita() async {
     if (_judulController.text.isEmpty || _isiController.text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Judul dan isi cerita tidak boleh kosong!'), backgroundColor: Colors.red),
+        const SnackBar(
+          content: Text('Judul dan isi cerita tidak boleh kosong!'),
+          backgroundColor: Colors.red,
+        ),
       );
       return;
     }
@@ -66,34 +71,76 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
     setState(() => isUploading = true);
 
     try {
-      var request = http.MultipartRequest('POST', Uri.parse(endpointMateri));
-      request.fields['judul'] = _judulController.text;
-      request.fields['tipe'] = 'cerita';
-      request.fields['sinopsis'] = _isiController.text;
+      String? fileKeySampul;
 
       if (_sampulFile != null && _sampulBytes != null) {
         String originalName = _sampulFile!.name;
-        String ext = originalName.contains('.') ? originalName.split('.').last.toLowerCase() : 'jpg';
-        String format = (ext == 'png') ? 'png' : 'jpeg';
-        String safeFilename = originalName.contains('.') ? originalName : 'sampul_cerita.$ext';
+        String ext = originalName.contains('.')
+            ? originalName.split('.').last.toLowerCase()
+            : 'jpg';
+        String mimeType = (ext == 'png') ? 'image/png' : 'image/jpeg';
 
-        request.files.add(
-          http.MultipartFile.fromBytes(
-            'file_sampul',
-            _sampulBytes!,
-            filename: safeFilename,
-            contentType: MediaType('image', format),
-          ),
+        var genUrlResponse = await http.post(
+          Uri.parse('https://api-service.toscaflow.id/api/materi/generate-url'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': staticAuthToken,
+          },
+          body: jsonEncode({
+            "type": "cover",
+            "extension": ext,
+            "content_type": mimeType,
+          }),
         );
+
+        if (genUrlResponse.statusCode != 200) {
+          throw Exception('Gagal meminta URL upload cover dari Backend');
+        }
+
+        var genUrlData = jsonDecode(genUrlResponse.body);
+        String uploadUrl = genUrlData['data']['upload_url'];
+        fileKeySampul = genUrlData['data']['file_key'];
+
+        var s3Response = await http.put(
+          Uri.parse(uploadUrl),
+          headers: {'Content-Type': mimeType},
+          body: _sampulBytes!,
+        );
+
+        if (s3Response.statusCode != 200) {
+          throw Exception('Gagal mengunggah file cover ke S3');
+        }
       }
 
-      var streamedResponse = await request.send();
-      var response = await http.Response.fromStream(streamedResponse);
+      Map<String, dynamic> bodyData = {
+        'judul': _judulController.text,
+        'tipe': 'cerita',
+        'sinopsis': _isiController.text,
+      };
 
-      if (response.statusCode == 201) {
+      if (fileKeySampul != null) {
+        bodyData['file_sampul'] = fileKeySampul;
+      }
+
+      var response = await http.post(
+        Uri.parse(endpointMateri),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': staticAuthToken,
+        },
+        body: jsonEncode(bodyData),
+      );
+
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('cache_materi_dashboard');
+        await prefs.remove('cache_materi_jelajah');
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Hore! Ceritamu berhasil diterbitkan!'), backgroundColor: Colors.green),
+            const SnackBar(
+              content: Text('Hore! Ceritamu berhasil diterbitkan!'),
+              backgroundColor: Colors.green,
+            ),
           );
           _judulController.clear();
           _isiController.clear();
@@ -106,17 +153,27 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
         String pesanError = 'Gagal mengunggah cerita.';
         try {
           final data = json.decode(response.body);
-          if (data['messages'] != null) pesanError = (data['messages'] as Map).values.join('\n');
-          else if (data['message'] != null) pesanError = data['message'];
+          if (data['messages'] != null)
+            pesanError = (data['messages'] as Map).values.join('\n');
+          else if (data['message'] != null)
+            pesanError = data['message'];
         } catch (e) {
           // ignore
         }
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(pesanError), backgroundColor: Colors.orange));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(pesanError), backgroundColor: Colors.orange),
+          );
         }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Terjadi kesalahan: $e'), backgroundColor: Colors.red));
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Terjadi kesalahan: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
     } finally {
       if (mounted) setState(() => isUploading = false);
     }
@@ -132,7 +189,10 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
   @override
   Widget build(BuildContext context) {
     if (isCheckingAuth) {
-      return const Scaffold(backgroundColor: Colors.white, body: Center(child: CircularProgressIndicator(color: warnaTosca)));
+      return const Scaffold(
+        backgroundColor: Colors.white,
+        body: Center(child: CircularProgressIndicator(color: warnaTosca)),
+      );
     }
 
     if (!isLoggedIn) {
@@ -146,17 +206,47 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
               children: [
                 Icon(Icons.edit_document, size: 90, color: Colors.grey[300]),
                 const SizedBox(height: 20),
-                const Text('Fitur Eksklusif Member', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.black87)),
+                const Text(
+                  'Fitur Eksklusif Member',
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black87,
+                  ),
+                ),
                 const SizedBox(height: 10),
-                const Text('Silakan masuk atau buat akun terlebih dahulu.', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: Colors.grey, height: 1.5)),
+                const Text(
+                  'Silakan masuk atau buat akun terlebih dahulu.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.grey,
+                    height: 1.5,
+                  ),
+                ),
                 const SizedBox(height: 35),
                 SizedBox(
                   height: 50,
                   width: double.infinity,
                   child: ElevatedButton(
-                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen())),
-                    style: ElevatedButton.styleFrom(backgroundColor: warnaTosca, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)), elevation: 0),
-                    child: const Text('MASUK / DAFTAR', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: warnaTosca,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: const Text(
+                      'MASUK / DAFTAR',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -178,8 +268,18 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Tulis Cerita', style: TextStyle(color: Colors.black87, fontWeight: FontWeight.bold, fontSize: 18)),
-            Text('Bagikan imajinasimu, ciptakan dongeng yang luar biasa', style: TextStyle(color: Colors.grey[500], fontSize: 11)),
+            const Text(
+              'Tulis Cerita',
+              style: TextStyle(
+                color: Colors.black87,
+                fontWeight: FontWeight.bold,
+                fontSize: 18,
+              ),
+            ),
+            Text(
+              'Bagikan imajinasimu, ciptakan dongeng yang luar biasa',
+              style: TextStyle(color: Colors.grey[500], fontSize: 11),
+            ),
           ],
         ),
         actions: [
@@ -187,12 +287,34 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
             padding: const EdgeInsets.only(right: 16, top: 10, bottom: 10),
             child: ElevatedButton.icon(
               onPressed: isUploading ? null : _unggahCerita,
-              icon: isUploading ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.save_rounded, size: 16, color: Colors.white),
-              label: Text(isUploading ? 'Menyimpan...' : 'Simpan', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+              icon: isUploading
+                  ? const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Icon(
+                      Icons.save_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+              label: Text(
+                isUploading ? 'Menyimpan...' : 'Simpan',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: warnaTosca,
                 elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
                 padding: const EdgeInsets.symmetric(horizontal: 16),
               ),
             ),
@@ -230,28 +352,61 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
                             children: [
                               Image.memory(_sampulBytes!, fit: BoxFit.cover),
                               Container(color: Colors.black.withOpacity(0.3)),
-                              const Center(child: Icon(Icons.edit_rounded, color: Colors.white, size: 40)),
+                              const Center(
+                                child: Icon(
+                                  Icons.edit_rounded,
+                                  color: Colors.white,
+                                  size: 40,
+                                ),
+                              ),
                             ],
                           ),
                         )
                       : Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            const Icon(Icons.cloud_upload_rounded, size: 50, color: warnaTosca),
+                            const Icon(
+                              Icons.cloud_upload_rounded,
+                              size: 50,
+                              color: warnaTosca,
+                            ),
                             const SizedBox(height: 10),
-                            const Text('Unggah Gambar Thumbnail', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black87, fontSize: 16)),
+                            const Text(
+                              'Unggah Gambar Thumbnail',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.black87,
+                                fontSize: 16,
+                              ),
+                            ),
                             const SizedBox(height: 6),
-                            Text('Pilih gambar dari galeri atau ambil foto untuk cerita Anda', style: TextStyle(color: Colors.grey[500], fontSize: 11), textAlign: TextAlign.center),
+                            Text(
+                              'Pilih gambar dari galeri atau ambil foto untuk cerita Anda',
+                              style: TextStyle(
+                                color: Colors.grey[500],
+                                fontSize: 11,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
                             const SizedBox(height: 12),
                             ElevatedButton(
                               onPressed: isUploading ? null : _pilihSampul,
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: warnaTosca,
                                 elevation: 0,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
                                 minimumSize: const Size(120, 36),
                               ),
-                              child: const Text('Pilih Gambar', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
+                              child: const Text(
+                                'Pilih Gambar',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -259,9 +414,16 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
               ),
             ),
             const SizedBox(height: 24),
-            
+
             // Input Judul Cerita
-            const Text('Judul Cerita', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black87, fontSize: 15)),
+            const Text(
+              'Judul Cerita',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Colors.black87,
+                fontSize: 15,
+              ),
+            ),
             const SizedBox(height: 8),
             Container(
               decoration: BoxDecoration(
@@ -272,11 +434,20 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
               child: TextField(
                 controller: _judulController,
                 enabled: !isUploading,
-                style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.black87),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black87,
+                ),
                 decoration: InputDecoration(
                   hintText: 'Misal: Kancil dan Buaya',
-                  hintStyle: TextStyle(color: Colors.grey[400], fontWeight: FontWeight.normal),
-                  prefixIcon: const Icon(Icons.description_outlined, color: Colors.grey),
+                  hintStyle: TextStyle(
+                    color: Colors.grey[400],
+                    fontWeight: FontWeight.normal,
+                  ),
+                  prefixIcon: const Icon(
+                    Icons.description_outlined,
+                    color: Colors.grey,
+                  ),
                   border: InputBorder.none,
                   contentPadding: const EdgeInsets.symmetric(vertical: 16),
                 ),
@@ -285,7 +456,14 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
             const SizedBox(height: 24),
 
             // Area Editor Teks
-            const Text('Cerita Kamu', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.black87, fontSize: 15)),
+            const Text(
+              'Cerita Kamu',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Colors.black87,
+                fontSize: 15,
+              ),
+            ),
             const SizedBox(height: 8),
             Container(
               decoration: BoxDecoration(
@@ -297,20 +475,41 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
                 children: [
                   // Toolbar
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Row(
                           children: [
-                            Icon(Icons.format_bold_rounded, color: Colors.grey[600], size: 20),
+                            Icon(
+                              Icons.format_bold_rounded,
+                              color: Colors.grey[600],
+                              size: 20,
+                            ),
                             const SizedBox(width: 16),
-                            Icon(Icons.format_italic_rounded, color: Colors.grey[600], size: 20),
+                            Icon(
+                              Icons.format_italic_rounded,
+                              color: Colors.grey[600],
+                              size: 20,
+                            ),
                             const SizedBox(width: 16),
-                            Icon(Icons.link_rounded, color: Colors.grey[600], size: 20),
+                            Icon(
+                              Icons.link_rounded,
+                              color: Colors.grey[600],
+                              size: 20,
+                            ),
                           ],
                         ),
-                        Text('0 kata', style: TextStyle(color: Colors.grey[400], fontSize: 12)),
+                        Text(
+                          '0 kata',
+                          style: TextStyle(
+                            color: Colors.grey[400],
+                            fontSize: 12,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -324,7 +523,10 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
                       minLines: 8,
                       maxLines: null,
                       keyboardType: TextInputType.multiline,
-                      style: const TextStyle(height: 1.6, color: Colors.black87),
+                      style: const TextStyle(
+                        height: 1.6,
+                        color: Colors.black87,
+                      ),
                       decoration: InputDecoration(
                         hintText: 'Tulis dongeng di sini...',
                         hintStyle: TextStyle(color: Colors.grey[400]),
@@ -348,14 +550,26 @@ class _BuatCeritaScreenState extends State<BuatCeritaScreen> {
                 children: [
                   Container(
                     padding: const EdgeInsets.all(8),
-                    decoration: const BoxDecoration(color: warnaTosca, shape: BoxShape.circle),
-                    child: const Icon(Icons.lightbulb_outline_rounded, color: Colors.white, size: 20),
+                    decoration: const BoxDecoration(
+                      color: warnaTosca,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.lightbulb_outline_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   const Expanded(
                     child: Text(
                       'Tips: Ceritakan tokoh, latar, dan pesan moral agar dongeng kamu lebih menarik!',
-                      style: TextStyle(color: warnaTosca, fontSize: 12, fontWeight: FontWeight.w500, height: 1.4),
+                      style: TextStyle(
+                        color: warnaTosca,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        height: 1.4,
+                      ),
                     ),
                   ),
                 ],

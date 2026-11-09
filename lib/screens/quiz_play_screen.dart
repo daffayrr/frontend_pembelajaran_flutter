@@ -21,6 +21,7 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
   bool _isLoading = true;
   bool _isSubmitting = false;
   int _currentIndex = 0;
+  String? _attemptId;
   
   // key: soal_id, value: jawaban
   final Map<String, String> _answers = {};
@@ -35,8 +36,12 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
     setState(() => _isLoading = true);
     try {
       final String encodedLevel = Uri.encodeComponent(widget.level);
+      String url = '$endpointQuiz?level=$encodedLevel';
+      if (_attemptId != null && _attemptId!.isNotEmpty) {
+        url += '&attempt_id=$_attemptId';
+      }
       final response = await http.get(
-        Uri.parse('$endpointQuiz?level=$encodedLevel'),
+        Uri.parse(url),
         headers: {
           'Authorization': staticAuthToken,
           'Content-Type': 'application/json',
@@ -46,8 +51,12 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
       if (response.statusCode == 200) {
         final decodedData = json.decode(response.body);
         List<dynamic> soalList = [];
+        String? attemptId;
         
         if (decodedData is Map<String, dynamic>) {
+          if (decodedData.containsKey('attempt_id')) {
+            attemptId = decodedData['attempt_id']?.toString();
+          }
           if (decodedData.containsKey('data') && decodedData['data'] is List) {
             soalList = decodedData['data'];
           } else {
@@ -61,6 +70,9 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
 
         setState(() {
           _questions = soalList;
+          if (attemptId != null && attemptId.isNotEmpty) {
+            _attemptId = attemptId;
+          }
           _isLoading = false;
         });
       } else {
@@ -144,6 +156,7 @@ class _QuizPlayScreenState extends State<QuizPlayScreen> {
       Map<String, dynamic> payload = {
         "user_id": userId,
         "level": widget.level,
+        if (_attemptId != null && _attemptId!.isNotEmpty) "attempt_id": _attemptId,
         "jawaban": _answers.entries.map((e) => {
           "soal_id": e.key,
           "jawaban": e.value

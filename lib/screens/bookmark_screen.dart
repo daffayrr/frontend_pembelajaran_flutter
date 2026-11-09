@@ -372,9 +372,12 @@ class _BookmarkScreenState extends State<BookmarkScreen> {
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        materi['rating_rata_rata'] != null
-                            ? materi['rating_rata_rata'].toString()
-                            : '0.0',
+                        (materi['rating_rata_rata'] ??
+                                materi['rata_rata_rating'] ??
+                                materi['rating'] ??
+                                materi['avg_rating'] ??
+                                '0.0')
+                            .toString(),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,

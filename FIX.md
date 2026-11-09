@@ -1,52 +1,41 @@
 # MISSION
-Kamu adalah Expert Flutter Developer. Tim Backend telah merombak total arsitektur aplikasi untuk mengamankan stabilitas server, memindahkan sistem *upload* menjadi **Direct-to-S3 via Pre-signed URL**, serta memperbaiki *silent failure* pada sistem Rating. 
+Kamu adalah Expert Flutter Developer. Tugasmu adalah memperbaiki dua *bug* krusial terkait UX pengunduhan materi dan sinkronisasi UI pada halaman Dashboard/Jelajah. 
 
-Tugasmu adalah merombak keseluruhan kode *frontend* Flutter agar terintegrasi sempurna dengan arsitektur backend terbaru.
+Fokus 100% pada kode Flutter. Backend sudah berjalan sempurna.
 
-# REFERENCE DOCUMENTS
-Kamu WAJIB membaca dan mematuhi dokumentasi API terbaru yang telah disiapkan di dalam folder root project:
-1. `acuan/UPDATE.md` (Untuk arsitektur Direct-to-S3 Foto Profil & Materi)
-2. `acuan/UPDATE_RATING.md` (Untuk perbaikan sistem Rating)
+# EXECUTION INSTRUCTIONS
 
-# PRE-EXECUTION COMMANDS
-Sebelum mengubah kode, lakukan pembersihan ruang kerja untuk menghindari masalah *cache*:
-1. Jalankan `flutter clean` di terminal.
-2. Jalankan `flutter pub get` untuk menginstal ulang semua dependensi.
-3. **PENTING:** JANGAN melakukan *build* APK atau *release* dulu setelah kode selesai. Fokus pada perbaikan kode sumber saja.
+## 1. REFACTOR: INTERNAL DOWNLOAD & IN-APP READER
+Pengguna tidak boleh terlempar ke eksternal *browser* atau aplikasi pembaca PDF luar. Materi harus diunduh ke penyimpanan internal aplikasi secara *background*, lalu dibuka menggunakan *screen* pembaca bawaan aplikasi.
 
-# EXECUTION INSTRUCTIONS: FLUTTER REFACTORING
+**A. Instalasi Dependency Wajib:**
+Pastikan package berikut ada di `pubspec.yaml`:
+- `dio` (untuk proses unduh)
+- `path_provider` (untuk mendapatkan `getApplicationDocumentsDirectory()`)
+- `flutter_pdfview` atau `syncfusion_flutter_pdfviewer` (pilih salah satu yang paling stabil untuk membuat In-App PDF Reader).
 
-## 1. Refactor Fitur Upload Foto Profil (`lib/screens/profile_screen.dart` atau `edit_profile_screen.dart`)
-Ganti logika `MultipartRequest` lama dengan metode *Direct-to-S3* sesuai `UPDATE_2.md`:
-- **Generate URL:** Lakukan POST ke `/api/user/profil/generate-url/{id}` dengan JSON body berisi `extension` dan `content_type` gambar.
-- **Direct Upload S3:** Gunakan `http.put` langsung ke `upload_url` yang didapat. Kirim byte gambar (`readAsBytes()`) murni di body, bukan multipart. Wajib set header `'Content-Type'` persis seperti saat generate.
-- **Confirm:** Setelah PUT sukses (status 200), POST ke `/api/user/profil/confirm/{id}` dengan JSON body `file_key`. Update state UI `CircleAvatar` dengan URL final dari respons.
+**B. Buat Screen Baru (`pdf_viewer_screen.dart` atau Sejenisnya):**
+- Buat sebuah `StatefulWidget` baru yang menerima parameter `String filePath`.
+- Tampilkan file PDF tersebut secara *fullscreen* di dalam aplikasi menggunakan package PDF *viewer* yang sudah diinstal. Tambahkan *AppBar* sederhana dengan tombol kembali (Back).
+- Pdf tidak discroll dari atas ke bawah namun dari kiri ke kanan seperi ebook pada umumnya
 
-## 2. Refactor Fitur Upload Materi (`lib/screens/tambah_materi_screen.dart`)
-Rombak halaman Tambah Materi untuk PDF dan Sampul sesuai `UPDATE_2.md`:
-- Hapus penggunaan `MultipartRequest` ke CodeIgniter.
-- Buat fungsi *helper* asinkron untuk mengunggah file satu per satu (PDF lalu Cover) menggunakan alur: POST Generate URL -> PUT S3 -> Return `file_key`.
-- Setelah semua file fisik berhasil masuk ke S3, kirim data teks final (Judul, Sinopsis, `file_materi`, `file_sampul`) ke POST `/api/materi` dengan tipe `application/json`.
+**C. Modifikasi Logika Tombol "Unduh Materi" (`detail_materi_screen.dart`):**
+Hapus alur `url_launcher` atau `open_filex`. Ganti dengan alur berikut:
+1. Hit *endpoint* GET `/api/materi/download/{id}` untuk mendapatkan `download_url`.
+2. Gunakan `Dio` untuk mengunduh file dari URL tersebut dan simpan ke `getApplicationDocumentsDirectory()` dengan nama unik (misal: `materi_{id}.pdf`).
+3. Tampilkan *progress bar* atau *loading indicator* di UI selama `Dio` bekerja.
+4. Saat unduhan selesai (status 200), gunakan `Navigator.push` untuk berpindah ke `InAppReaderScreen` dengan melempar parameter `filePath` dari lokasi penyimpanan internal tadi.
 
-## 3. Refactor Sistem Rating (`lib/screens/detail_materi_screen.dart` atau terkait)
-Perbaiki integrasi fitur rating sesuai panduan `UPDATE_RATING.md`:
-- **Strict Casting:** Pastikan payload yang dikirim (`user_id`, `materi_id`, `rating`) di-parsing dengan ketat menggunakan `int.parse()` atau bertipe `int` sebelum di-`jsonEncode`. Jangan kirim *String*.
-- **Error Handling:** Backend sekarang akan melemparkan status 500/400 jika *database* menolak (tidak lagi memalsukan 200 OK). Tangkap status ini dan tampilkan `ScaffoldMessenger` (SnackBar) error berwarna merah jika gagal.
-- **State Refresh:** Jika HTTP response merespons 200 OK (berhasil), kamu WAJIB memanggil kembali fungsi `fetchMateriRating()` (atau yang setara) dan melakukan `setState()` agar bintang dan angka rata-rata di layar HP pengguna langsung berubah detik itu juga tanpa perlu memuat ulang halaman.
+## 2. REFACTOR: UI RATING & WAKTU BACA (Dashboard & Jelajah)
+UI *card* pada halaman Beranda (Dashboard) dan Jelajah belum sinkron dengan data asli, serta menampilkan komponen yang sudah tidak relevan.
 
-# STRICT CONSTRAINTS
-- Setiap *request* ke API Backend CI4 (bukan ke S3) WAJIB menggunakan header:
-  `'Content-Type': 'application/json'`
-  `'Authorization': 'Bearer T0sc4Fl0w_S3cr3t_2026'`
-- Tampilkan `CircularProgressIndicator` yang memblokir layar selama proses *upload* agar pengguna tidak menekan tombol dua kali.
+**A. Sinkronisasi Data Rating:**
+- Buka file model data untuk *list* materi. Pastikan variabel untuk rating (seperti `avg_rating` atau `rating`) terpetakan dengan benar dari JSON API.
+- Buka UI file untuk Beranda dan Jelajah.
+- Cari *widget* Card yang menampilkan ikon bintang. Ubah teks statis `0.0` agar membaca dari variabel model (misal: `materi.avgRating.toStringAsFixed(1)`).
 
-# PERUBAHAN ICON
-1. Pastikan *package* `flutter_launcher_icons` sudah ada di `dev_dependencies` dalam file `pubspec.yaml`. Jika belum, tambahkan.
-2. Tambahkan atau perbarui blok konfigurasi berikut di bagian bawah `pubspec.yaml` (pastikan *path* mengarah ke file logo/ikon yang benar di folder assets):
-3. Buka terminal internal, lalu eksekusi *command* ini untuk men-generate semua aset ikon iOS dan Android secara otomatis:
-   `dart run flutter_launcher_icons`
+**B. Hapus Indikator Waktu Membaca:**
+- Pada *widget* Card yang sama di halaman Beranda dan Jelajah, cari komponen UI yang menampilkan ikon jam dan teks waktu (contoh: `⏱ 5 mnt`).
+- Hapus total komponen *widget* tersebut dari kode, bersihkan *layout* (seperti `Row` atau `SizedBox`) agar tampilan tetap proporsional dan rapi setelah komponen tersebut dihilangkan.
 
-Tuliskan/update file-file Dart tersebut sekarang dan berikan konfirmasi log jika sudah selesai!
-
-# REMINDER
-Jangan pernah lakukan build dan release dahulu!
+Eksekusi kedua perbaikan ini sekarang. Berikan kode lengkap untuk `InAppReaderScreen` dan tunjukkan modifikasi pada tombol unduh serta UI *card*!

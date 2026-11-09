@@ -7,7 +7,18 @@ import 'package:frontend_pembelajaran_flutter/screens/bookmark_screen.dart';
 import 'package:frontend_pembelajaran_flutter/screens/buat_cerita_screen.dart';
 
 class MainScreen extends StatefulWidget {
-  const MainScreen({super.key});
+  final List preloadedMateri;
+  final String? namaUser;
+  final String? fotoProfilUrl;
+  final bool isLoggedIn;
+
+  const MainScreen({
+    super.key,
+    this.preloadedMateri = const [],
+    this.namaUser,
+    this.fotoProfilUrl,
+    this.isLoggedIn = false,
+  });
 
   @override
   State<MainScreen> createState() => _MainScreenState();
@@ -15,14 +26,26 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _selectedIndex = 0;
+  late final List<Widget> _halaman;
 
-  final List<Widget> _halaman = [
-    const DashboardScreen(),
-    const BookmarkScreen(),
-    const BuatCeritaScreen(),
-    const DaftarCeritaScreen(), // <--- Ganti di baris ini (Index ke-3)
-    const AkunScreen(), // <--- Ganti di baris ini (Index ke-4)
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _halaman = [
+      DashboardScreen(
+        preloadedMateri: widget.preloadedMateri,
+        namaUser: widget.namaUser,
+        fotoProfilUrl: widget.fotoProfilUrl,
+        isLoggedIn: widget.isLoggedIn,
+      ),
+      const BookmarkScreen(),
+      const BuatCeritaScreen(),
+      DaftarCeritaScreen(
+        preloadedMateri: widget.preloadedMateri,
+      ),
+      const AkunScreen(),
+    ];
+  }
 
   void _onItemTapped(int index) {
     setState(() {
@@ -64,8 +87,10 @@ class _MainScreenState extends State<MainScreen> {
             showUnselectedLabels: true,
             selectedItemColor: warnaTosca,
             unselectedItemColor: Colors.grey[400],
-            selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-            unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
+            selectedLabelStyle:
+                const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+            unselectedLabelStyle:
+                const TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
             currentIndex: _selectedIndex,
             onTap: _onItemTapped,
             items: const [

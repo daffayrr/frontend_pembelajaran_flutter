@@ -51,6 +51,11 @@ class _LoginScreenState extends State<LoginScreen> {
         await prefs.setString('token', data['token']);
         await prefs.setString('user_name', data['user']['nama']);
         await prefs.setString('user_role', data['user']['role']);
+        if (data['user']['foto_profil_url'] != null) {
+          await prefs.setString('user_foto', data['user']['foto_profil_url']);
+        } else {
+          await prefs.remove('user_foto');
+        }
 
         // Kita simpan ID User agar bisa digunakan untuk sinkronisasi tabel Favorit
         await prefs.setString('user_id', data['user']['id'].toString());
