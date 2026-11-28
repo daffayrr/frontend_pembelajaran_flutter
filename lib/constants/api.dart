@@ -28,6 +28,7 @@ const String endpointResetPassword = 'https://$ipServer/api/reset-password';
 
 // Endpoint Kuis
 const String endpointQuiz = 'https://$ipServer/api/quiz';
+const String endpointQuizCheckAnswer = 'https://$ipServer/api/quiz/check-answer';
 const String endpointQuizSubmit = 'https://$ipServer/api/quiz/submit';
 const String endpointQuizScore = 'https://$ipServer/api/quiz/score';
 const String staticAuthToken = 'Bearer T0sc4Fl0w_S3cr3t_2026';

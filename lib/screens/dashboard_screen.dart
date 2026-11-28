@@ -13,7 +13,18 @@ import 'package:frontend_pembelajaran_flutter/screens/akun_screen.dart';
 import 'package:frontend_pembelajaran_flutter/screens/quiz_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  final List preloadedMateri;
+  final String? namaUser;
+  final String? fotoProfilUrl;
+  final bool isLoggedIn;
+
+  const DashboardScreen({
+    super.key,
+    this.preloadedMateri = const [],
+    this.namaUser,
+    this.fotoProfilUrl,
+    this.isLoggedIn = false,
+  });
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -31,6 +42,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.preloadedMateri.isNotEmpty) {
+      semuaMateri = widget.preloadedMateri;
+      isLoading = false;
+    }
+    if (widget.namaUser != null) {
+      namaUser = widget.namaUser!;
+      isLoggedIn = widget.isLoggedIn;
+    }
     _checkLoginStatus();
     _muatDataLokal();
     _fetchMateriServer();
